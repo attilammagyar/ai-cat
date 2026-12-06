@@ -1499,7 +1499,7 @@ class GoogleClient(AiClient):
         return [
             model["name"].split("/", 1)[-1] if model["name"].startswith("models/") else model["name"]
             for model in get_item(response, "models", [])
-            if "generateContent" in model["supportedGenerationMethods"]
+            if "generateContent" in model.get("supportedGenerationMethods", [])
         ]
 
     def respond(
