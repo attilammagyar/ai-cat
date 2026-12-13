@@ -103,7 +103,9 @@ Features
     * [OpenAI (ChatGTP)](https://openai.com/),
     * [OpenRouter](https://openrouter.ai/),
     * [Perplexity (Sonar)](https://www.perplexity.ai/),
-    * and [xAI (Grok)](https://x.ai/).
+    * [xAI (Grok)](https://x.ai/),
+    * or a locally running OpenAI-compatible server like
+      [mlx-lm](https://github.com/ml-explore/mlx-lm/blob/main/mlx_lm/SERVER.md).
 
 Dependencies
 ------------
@@ -132,6 +134,10 @@ supported AI providers, and save it in `~/.ai-cat` (or
     "openrouter": "OpenRouter API key here (https://openrouter.ai/workspaces/default/keys)",
     "perplexity": "Perplexity API key here (https://www.perplexity.ai/account/api/keys)",
     "xai": "xAI API key here (https://console.x.ai/team/default/api-keys)"
+  },
+  "servers": {
+    "local-1": {"type": "chat", "url": "http://localhost:8001"},
+    "local-2": {"type": "responses", "url": "http://localhost:8002"}
   }
 }
 ```
@@ -214,8 +220,9 @@ colors, savy?
 The `System` block contains general behavioural instructions for the model,
 a.k.a. the *system prompt*. It is always automatically moved to the beginning
 of the conversation, and when multiple `System` blocks are specified, only the
-last one is kept. When it is omitted, then the built-in system prompt from
-`ai-cat.py` is used.
+last one is kept. When it is omitted, then the one from `~/.ai-cat-sys.txt` is
+used if available, otherwise the built-in system prompt from `ai-cat.py` is
+used.
 
 When the last block in a conversation is a `User` block, then `ai-cat.py` will
 send the conversation to the selected LLM and generate a response for it.
@@ -223,6 +230,11 @@ send the conversation to the selected LLM and generate a response for it.
 If the optional `Settings` block or any of the settings in it are omitted, then
 the values from the last `ai-cat.py` run are used. Subsequent `Settings`
 blocks and settings overwrite each other.
+
+The `Model:` setting must be either in `provider/model-name` format or just
+a `provider` in order to use use the provider's default model if applicable.
+The provider name is either one of the supported ones or and alias for a custom
+server which is defined in the config file.
 
 `ai-cat.py` also adds additional information blocks to the conversation:
 

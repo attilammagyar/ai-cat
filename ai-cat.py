@@ -2,7 +2,7 @@
 
 # BSD 3-Clause License
 #
-# Copyright (c) 2026, Attila Magyar
+# Copyright (c) 2026 Attila Magyar
 #
 # Redistribution and use in source and binary forms, with or without
 # modification, are permitted provided that the following conditions are met:
@@ -257,7 +257,7 @@ def main(argv):
         if state is None:
             return EXIT_CODE_ERROR
 
-        api_keys_state_file, models, models_cache_updated, settings, system_prompt, editor_state_file = state
+        api_keys_state_file, models, models_cache_updated, servers, settings, system_prompt, editor_state_file = state
 
         api_keys = collect_api_keys(api_keys_state_file)
         editor = find_editor(editor_state_file)
@@ -283,13 +283,36 @@ def main(argv):
             ai_clients[name] = ai_client_cls[name](api_key)
             ai_clients[name].http_logger = http_logger
 
+        for alias, server in servers.items():
+            if alias in ai_clients:
+                raise ValueError(f"Custom server alias collision; {alias=!r}")
+
+            url = (
+                get_item(server, "url", "http://localhost:8080", str)
+                    .rstrip("/")
+            )
+            server_type = get_item(server, "type", "chat", str)
+
+            if server_type != "chat" and server_type != "responses":
+                raise ValueError(
+                    "Unsupported custom server type,"
+                    " must be either \"chat\" or \"responses\","
+                    f" got {server_type=!r}"
+                )
+
+            ai_clients[alias] = (
+                GenericChatClient(url)
+                if server_type == "chat"
+                else GenericResponsesClient(url)
+            )
+
         models, models_cache_updated = ensure_up_to_date_models(
             ai_clients,
             models,
             models_cache_updated
         )
 
-        models_list = []
+        models_list = [key for key in ai_clients.keys()]
 
         for provider, provider_models in models.items():
             models_list.extend([f"{provider}/{model}" for model in provider_models])
@@ -328,6 +351,7 @@ def main(argv):
                 api_keys_state_file,
                 models,
                 models_cache_updated,
+                servers,
                 settings,
                 editor_state_file,
             )
@@ -584,7 +608,7 @@ class AiClient:
 
     def respond(
             self,
-            model: str,
+            model: typing.Optional[str],
             conversation: typing.Iterator[Message],
             temperature: float,
             reasoning: Reasoning,
@@ -593,7 +617,7 @@ class AiClient:
 
     def respond_streaming(
             self,
-            model: str,
+            model: typing.Optional[str],
             conversation: typing.Iterator[Message],
             temperature: float,
             reasoning: Reasoning,
@@ -645,7 +669,11 @@ class AiClient:
             bufsize: int=65536,
     ) -> typing.Iterator[bytes]:
         parsed_url = urllib.parse.urlparse(url)
-        conn = http.client.HTTPSConnection(parsed_url.netloc)
+        conn = (
+            http.client.HTTPSConnection(parsed_url.netloc)
+            if parsed_url.scheme == "https"
+            else http.client.HTTPConnection(parsed_url.netloc)
+        )
 
         path = parsed_url.path
 
@@ -760,10 +788,12 @@ class OpenAiCompatibleClientChatFlavor(OpenAiCompatibleClientFlavor):
             self, cache_key, model, conversation, temperature, reasoning, stream
     ) -> typing.Dict:
         body = {
-            "model": model,
             "messages": self._convert_conversation(conversation),
             "stream": stream,
         }
+
+        if model is not None:
+            body["model"] = model
 
         if cache_key is not None:
             body["prompt_cache_key"] = cache_key
@@ -915,10 +945,12 @@ class OpenAiCompatibleClientResponsesFlavor(OpenAiCompatibleClientFlavor):
                     content["prompt_cache_breakpoint"] = {"mode": "explicit"}
 
         body = {
-            "model": model,
             "input": conversation,
             "stream": stream,
         }
+
+        if model is not None:
+            body["model"] = model
 
         if cache_key is not None:
             body["prompt_cache_key"] = cache_key
@@ -1129,7 +1161,7 @@ class OpenAiCompatibleClient(AiClient):
 
     def respond(
             self,
-            model: str,
+            model: typing.Optional[str],
             conversation: typing.Iterator[Message],
             temperature: float,
             reasoning: Reasoning,
@@ -1155,7 +1187,7 @@ class OpenAiCompatibleClient(AiClient):
 
     def respond_streaming(
             self,
-            model: str,
+            model: typing.Optional[str],
             conversation: typing.Iterator[Message],
             temperature: float,
             reasoning: Reasoning,
@@ -1230,7 +1262,7 @@ class AnthropicClient(AiClient):
 
     def respond(
             self,
-            model: str,
+            model: typing.Optional[str],
             conversation: typing.Iterator[Message],
             temperature: float,
             reasoning: Reasoning,
@@ -1276,7 +1308,7 @@ class AnthropicClient(AiClient):
 
     def respond_streaming(
             self,
-            model: str,
+            model: typing.Optional[str],
             conversation: typing.Iterator[Message],
             temperature: float,
             reasoning: Reasoning,
@@ -1350,12 +1382,14 @@ class AnthropicClient(AiClient):
         system_prompt, messages = self._convert_conversation(conversation)
 
         body = {
-            "model": model,
             "temperature": temperature,
             "stream": stream,
             "messages": messages,
             "max_tokens": 32000,
         }
+
+        if model is not None:
+            body["model"] = model
 
         if system_prompt is not None:
             body["system"] = system_prompt
@@ -1457,6 +1491,36 @@ class DeepSeekClient(OpenAiCompatibleClient):
         return headers, body
 
 
+class GenericChatClient(OpenAiCompatibleClient):
+    def __init__(self, base_url: str):
+        super().__init__(
+            api_key="",
+            models_url=base_url + "/v1/models",
+            chat_url=base_url + "/v1/chat/completions",
+            status_paths=(
+                "usage.prompt_tokens",
+                "usage.total_tokens",
+                "usage.completion_tokens",
+                "finish_reason",
+            ),
+        )
+
+
+class GenericResponsesClient(OpenAiCompatibleClient):
+    def __init__(self, base_url: str):
+        super().__init__(
+            api_key="",
+            models_url=base_url + "/v1/models",
+            responses_url=base_url + "/v1/responses",
+            status_paths=(
+                "usage.prompt_tokens",
+                "usage.total_tokens",
+                "usage.completion_tokens",
+                "finish_reason",
+            ),
+        )
+
+
 class GoogleClient(AiClient):
     # https://ai.google.dev/gemini-api/docs/text-generation
     # https://ai.google.dev/api/generate-content#method:-models.generatecontent
@@ -1504,11 +1568,14 @@ class GoogleClient(AiClient):
 
     def respond(
             self,
-            model: str,
+            model: typing.Optional[str],
             conversation: typing.Iterator[Message],
             temperature: float,
             reasoning: Reasoning,
     ) -> typing.Iterator[AiResponse]:
+        if model is None:
+            model = ""
+
         url = self.URL_TPL_CHAT.format(model=model, api_key= self._api_key)
         body = self._build_request_body(conversation, temperature, reasoning)
         response = self.http_request("POST", url, self.HEADERS, body)
@@ -1520,11 +1587,14 @@ class GoogleClient(AiClient):
 
     def respond_streaming(
             self,
-            model: str,
+            model: typing.Optional[str],
             conversation: typing.Iterator[Message],
             temperature: float,
             reasoning: Reasoning,
     ) -> typing.Iterator[AiResponse]:
+        if model is None:
+            model = ""
+
         url = self.URL_TPL_CHAT_STREAM.format(model=model, api_key= self._api_key)
         body = self._build_request_body(conversation, temperature, reasoning)
         status = {}
@@ -1912,7 +1982,7 @@ class PerplexityClient(AiClient):
 
     def respond(
             self,
-            model: str,
+            model: typing.Optional[str],
             conversation: typing.Iterator[Message],
             temperature: float,
             reasoning: Reasoning,
@@ -1963,7 +2033,7 @@ class PerplexityClient(AiClient):
 
     def respond_streaming(
             self,
-            model: str,
+            model: typing.Optional[str],
             conversation: typing.Iterator[Message],
             temperature: float,
             reasoning: Reasoning,
@@ -2045,12 +2115,14 @@ class PerplexityClient(AiClient):
             "Accept": "application/json",
         }
         body = {
-            "model": model,
             "temperature": temperature,
             "messages": self._convert_conversation(conversation),
             "return_related_questions": False,
             "stream": stream,
         }
+
+        if model is not None:
+            body["model"] = model
 
         return headers, json.dumps(body).encode("utf-8")
 
@@ -2248,7 +2320,6 @@ Expected format (omit the API keys that you don't use):
                 (
                     isinstance(provider, str)
                     and isinstance(provider_models, list)
-                    and len(provider_models) > 0
                     and all(isinstance(model, str) for model in provider_models)
                 )
                 for provider, provider_models in models.items()
@@ -2259,6 +2330,28 @@ Expected format (omit the API keys that you don't use):
     if models_cache_updated is None or len(models) == 0:
         models = None
         models_cache_updated = None
+
+    servers = get_item(state, "servers", default={}, expect_type=dict)
+
+    for alias, server in servers.items():
+        if not (
+                isinstance(server, dict)
+                and all(
+                    isinstance(key, str) and isinstance(value, str)
+                    for key, value in server.items()
+                )
+        ):
+            raise TypeError(
+                f"Unexpected format for custom server with {alias=!r};"
+                " expected:"
+                " {\"type\": \"chat\", \"url\": \"http://localhost:8080\"} or"
+                " {\"type\": \"responses\", \"url\": \"http://localhost:8080\"}"
+            )
+
+    servers = {
+        str(alias): {str(key): str(value) for key, value in server.items()}
+        for alias, server in servers.items()
+    }
 
     settings = get_item(state, "settings", default={}, expect_type=dict)
     settings = {
@@ -2289,13 +2382,14 @@ Expected format (omit the API keys that you don't use):
 
         system_prompt = DEFAULT_SYSTEM_PROMPT
 
-    return api_keys, models, models_cache_updated, settings, system_prompt, editor
+    return api_keys, models, models_cache_updated, servers, settings, system_prompt, editor
 
 
 def save_state(
         api_keys_state_file: typing.Dict[str, str],
         models: typing.Dict[str, typing.List[str]],
         models_cache_updated: int,
+        servers: typing.Dict[str, typing.Dict[str, str]],
         settings: typing.Dict[str, typing.Any],
         editor_state_file: str,
 ):
@@ -2303,6 +2397,7 @@ def save_state(
 
     state = {
         "api_keys": api_keys_state_file,
+        "servers": servers,
         "settings": settings,
         "editor": editor_state_file,
         "models_updated": models_cache_updated,
@@ -2444,7 +2539,7 @@ Available models:
         for model in models:
             parts = model.split("/", 1)
 
-            assert len(parts) == 2, \
+            assert len(parts) <= 2, \
                 f"Invalid model: {model}, must be in provider/model format!"
 
             provider = parts[0]
@@ -2505,6 +2600,9 @@ Available models:
         )
 
     def get_model_info(self) -> str:
+        if self._model is None:
+            return f"Model: {self._provider}"
+
         return f"Model: {self._provider}/{self._model}"
 
     def get_reasoning_info(self) -> str:
@@ -2556,16 +2654,24 @@ Available models:
         return self._cache.value
 
     def set_model(self, model: str):
-        if model not in self._models:
-            raise ValueError(f"Unsupported model: {model!r}")
+        if model not in self._models and model not in self._ai_clients:
+            raise ValueError(f"Unsupported model x: {model!r}")
 
-        provider, model = model.split("/", 1)
-        self._provider = provider
-        self._model = model
+        if "/" in model:
+            provider, model = model.split("/", 1)
+            self._provider = provider
+            self._model = model
+
+        else:
+            self._provider = model
+            self._model = None
 
         self._save_settings_in_history()
 
     def get_model(self) -> str:
+        if self._model is None:
+            return self._provider
+
         return f"{self._provider}/{self._model}"
 
     def set_notes(self, notes: str):

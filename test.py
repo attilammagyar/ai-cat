@@ -2,7 +2,7 @@
 
 # BSD 3-Clause License
 #
-# Copyright (c) 2025, Attila Magyar
+# Copyright (c) 2026 Attila Magyar
 #
 # Redistribution and use in source and binary forms, with or without
 # modification, are permitted provided that the following conditions are met:
@@ -191,6 +191,17 @@ And what is The Answer?"""
         self.assertEqual("Model: fake/model1", model_info_1)
         self.assertEqual("fake/model2", model_2)
         self.assertEqual("Model: fake/model2", model_info_2)
+
+    def test_model_name_may_be_omitted_in_order_to_use_provider_default(self):
+        ai_messenger = self.create_messenger()[0]
+
+        ai_messenger.set_model("fake")
+        model = ai_messenger.get_model()
+        model_info = ai_messenger.get_model_info()
+
+        self.assertRaises(ValueError, ai_messenger.set_model, "bake")
+        self.assertEqual("fake", model)
+        self.assertEqual("Model: fake", model_info)
 
     def test_reasoning_setting_is_validated(self):
         ai_messenger = self.create_messenger()[0]
