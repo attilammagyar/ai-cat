@@ -136,7 +136,11 @@ supported AI providers, and save it in `~/.ai-cat` (or
     "xai": "xAI API key here (https://console.x.ai/team/default/api-keys)"
   },
   "servers": {
-    "local-1": {"type": "chat", "url": "http://localhost:8001"},
+    "local-1": {
+      "type": "chat",
+      "url": "http://localhost:8001",
+      "roles": ["developer", "user", "assistant"]
+    },
     "local-2": {"type": "responses", "url": "http://localhost:8002"}
   }
 }

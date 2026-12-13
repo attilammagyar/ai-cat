@@ -292,6 +292,7 @@ def main(argv):
                     .rstrip("/")
             )
             server_type = get_item(server, "type", "chat", str)
+            role_names = get_item(server, "roles", [], list)
 
             if server_type != "chat" and server_type != "responses":
                 raise ValueError(
@@ -300,10 +301,16 @@ def main(argv):
                     f" got {server_type=!r}"
                 )
 
+            roles = {
+                MessageType.SYSTEM: get_item(role_names, "0", "system", str),
+                MessageType.USER: get_item(role_names, "1", "user", str),
+                MessageType.AI: get_item(role_names, "2", "assistant", str),
+            }
+
             ai_clients[alias] = (
-                GenericChatClient(url)
+                GenericChatClient(url, roles)
                 if server_type == "chat"
-                else GenericResponsesClient(url)
+                else GenericResponsesClient(url, roles)
             )
 
         models, models_cache_updated = ensure_up_to_date_models(
@@ -468,13 +475,19 @@ def get_item(
         if isinstance(container, collections.abc.Mapping):
             if key in container:
                 container = container[key]
+
             else:
                 return default
+
         elif isinstance(container, collections.abc.Sequence):
-            if int(key) < len(container):
-                container = container[int(key)]
+            key = int(key)
+
+            if key < len(container):
+                container = container[key]
+
             else:
                 return default
+
         else:
             return default
 
@@ -1492,11 +1505,12 @@ class DeepSeekClient(OpenAiCompatibleClient):
 
 
 class GenericChatClient(OpenAiCompatibleClient):
-    def __init__(self, base_url: str):
+    def __init__(self, base_url: str, roles: typing.Dict[str, str]):
         super().__init__(
             api_key="",
             models_url=base_url + "/v1/models",
             chat_url=base_url + "/v1/chat/completions",
+            roles=roles,
             status_paths=(
                 "usage.prompt_tokens",
                 "usage.total_tokens",
@@ -1507,11 +1521,12 @@ class GenericChatClient(OpenAiCompatibleClient):
 
 
 class GenericResponsesClient(OpenAiCompatibleClient):
-    def __init__(self, base_url: str):
+    def __init__(self, base_url: str, roles: typing.Dict[str, str]):
         super().__init__(
             api_key="",
             models_url=base_url + "/v1/models",
             responses_url=base_url + "/v1/responses",
+            roles=roles,
             status_paths=(
                 "usage.prompt_tokens",
                 "usage.total_tokens",
@@ -2288,10 +2303,10 @@ def load_state():
             raise ValueError(f"Unkown AI providers: {sorted(unknown_providers)}")
 
     except Exception as exc:
-        error(f"Unable to read API keys from {STATE_FILE_NAME!r}: {type(exc)}: {exc}")
+        error(f"Unable to read config from {STATE_FILE_NAME!r}: {type(exc)}: {exc}")
         error("")
         error("""\
-Expected format (omit the API keys that you don't use):
+Expected format (omit the API keys and settings that you don't need):
 
 {
   "api_keys": {
@@ -2303,6 +2318,14 @@ Expected format (omit the API keys that you don't use):
     "openai": "OpenAI ChatGPT API key here (https://platform.openai.com/settings/organization/api-keys)",
     "perplexity": "Perplexity API key here (https://www.perplexity.ai/account/api/keys)",
     "xai": "xAI API key here (https://console.x.ai/team/default/api-keys)"
+  },
+  "servers": {
+    "local-1": {
+      "type": "chat",
+      "url": "http://localhost:8001",
+      "roles": ["developer", "user", "assistant"]
+    },
+    "local-2": {"type": "responses", "url": "http://localhost:8002"}
   }
 }
 """,
@@ -2335,23 +2358,25 @@ Expected format (omit the API keys that you don't use):
 
     for alias, server in servers.items():
         if not (
-                isinstance(server, dict)
+                isinstance(server, collections.abc.Mapping)
                 and all(
-                    isinstance(key, str) and isinstance(value, str)
+                    (isinstance(key, str) and isinstance(value, str))
+                    or (
+                        key == "roles"
+                        and isinstance(value, collections.abc.Sequence)
+                        and all(isinstance(role, str) for role in value)
+                    )
                     for key, value in server.items()
                 )
         ):
             raise TypeError(
                 f"Unexpected format for custom server with {alias=!r};"
                 " expected:"
-                " {\"type\": \"chat\", \"url\": \"http://localhost:8080\"} or"
-                " {\"type\": \"responses\", \"url\": \"http://localhost:8080\"}"
+                " {\"type\": \"chat\", \"url\": \"http://localhost:8080\","
+                " \"roles\": [\"system\", \"user\", \"assistant\"]} or"
+                " {\"type\": \"responses\", \"url\": \"http://localhost:8080\","
+                " \"roles\": [\"system\", \"user\", \"assistant\"]}"
             )
-
-    servers = {
-        str(alias): {str(key): str(value) for key, value in server.items()}
-        for alias, server in servers.items()
-    }
 
     settings = get_item(state, "settings", default={}, expect_type=dict)
     settings = {
